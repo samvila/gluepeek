@@ -358,7 +358,7 @@ $('.card').forEach(function(c){
 // capabilities: 3D model viewer. Models are NOT embedded: the page reads files/model1, files/model2, ... (.glb, .gltf or .ply) at runtime.
 (function(){
  var c=document.getElementById('headCanvas');if(!c||!window.THREE)return;
- var CFG=Object.assign({dir:'files/',prefix:'model',exts:['glb','gltf','ply'],maxModels:24,maxMiss:3,maxTris:80000,maxSplats:60000,maxPoints:150000,plyFlipSplats:true},window.GP_VIEWER||{});
+ var CFG=Object.assign({dir:'files/',prefix:'model',exts:['glb','gltf','ply'],maxModels:24,maxMiss:1,files:null,maxTris:80000,maxSplats:60000,maxPoints:150000,plyFlipSplats:true},window.GP_VIEWER||{});
  var r;try{r=new THREE.WebGLRenderer({canvas:c,alpha:true,antialias:true})}catch(e){c.style.display='none';return}
  var dpr=Math.min(2,devicePixelRatio||1);r.setPixelRatio(dpr);
  var sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(34,1,.1,60);
@@ -521,11 +521,24 @@ $('.card').forEach(function(c){
   for(i=0;i<N;i++){d=document.createElement('div');d.className='cap'+(i?'':' on');h=document.createElement('h3');h.appendChild(document.createTextNode(CAP[i%4][0]));sp=document.createElement('span');sp.className='grad';sp.textContent=CAP[i%4][1];h.appendChild(sp);
    p=document.createElement('p');p.textContent=CAP[i%4][2];d.appendChild(h);d.appendChild(p);cp.appendChild(d);capEls.push(d);var dot=document.createElement('i');if(!i)dot.className='on';pg.appendChild(dot);dotEls.push(dot)}
   if(prodEl)prodEl.style.height=(Math.max(1,N)*(innerWidth<=820?95:110)+20)+'vh'}
+ function nameInfo(f){var m=/(?:^|\/)model(\d+)\.(glb|gltf|ply)$/i.exec(f);return m?{n:+m[1],ext:m[2].toLowerCase()}:null}
+ // 1) window.GP_VIEWER.files  2) files/models.json  3) the server's directory listing of files/  -> exact names, no guessing
+ async function listFiles(){
+  if(CFG.files&&CFG.files.length)return CFG.files.slice();
+  try{var r1=await fetch(CFG.dir+'models.json');if(r1.ok){var j=await r1.json(),arr=Array.isArray(j)?j:(j&&j.models);if(arr&&arr.length)return arr}}catch(e){}
+  try{var r2=await fetch(CFG.dir);if(r2.ok){var txt=await r2.text(),re=/href=["']([^"'?#]*)["']/gi,m,best={};
+    while((m=re.exec(txt))){var nm=decodeURIComponent(m[1]).split('/').pop(),inf=nameInfo(nm);
+     if(inf&&(!best[inf.n]||CFG.exts.indexOf(inf.ext)<CFG.exts.indexOf(best[inf.n].ext)))best[inf.n]={ext:inf.ext,name:nm}}
+    var ks=Object.keys(best).map(Number).sort(function(a,b){return a-b});if(ks.length)return ks.map(function(k){return best[k].name})}}catch(e){}
+  return null}
  async function discover(){
   if(location.protocol==='file:'){say('Open this page through a web server (not file://) so it can read the files in /files/.');return}
-  say('Loading 3D models…');var miss=0,n;
-  for(n=1;n<=CFG.maxModels&&miss<CFG.maxMiss;n++){var it=await fetchModel(n);if(!it){miss++;continue}miss=0;
-   try{await addModel(it);if(stages.length===1)say('')}catch(e){console.warn('Gluepeek viewer: could not read '+it.url,e)}}
+  say('Loading 3D models…');var list=await listFiles(),it,n,miss=0;
+  if(list){for(var i=0;i<list.length&&stages.length<CFG.maxModels;i++){var nm=list[i],url=nm.indexOf('/')>=0?nm:CFG.dir+nm;
+    try{var res=await fetch(url);if(!res.ok)continue;var buf=await res.arrayBuffer(),kind=sniff(buf);if(!kind)continue;await addModel({n:i+1,url:url,buf:buf,kind:kind});if(stages.length===1)say('')}
+    catch(e){console.warn('Gluepeek viewer: could not read '+url,e)}}}
+  else{for(n=1;n<=CFG.maxModels&&miss<CFG.maxMiss;n++){it=await fetchModel(n);if(!it){miss++;continue}miss=0;
+    try{await addModel(it);if(stages.length===1)say('')}catch(e){console.warn('Gluepeek viewer: could not read '+it.url,e)}}}
   built=true;if(!stages.length)say('No 3D models found. Add files named model1.glb, model2.gltf, model3.ply … to the /files/ folder.');
   buildCaps(stages.length)}
  // Ambient swirling background particles (750)
@@ -610,9 +623,9 @@ $('.card').forEach(function(c){
  document.body.appendChild(cv);
  var word=document.getElementById('glueWord'),ht=document.getElementById('heroText');
  var wordCv=document.createElement('canvas');wordCv.setAttribute('aria-hidden','true');
- wordCv.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none';
+ wordCv.style.cssText='position:absolute;left:50%;top:50%;width:0;height:0;z-index:5;pointer-events:none';
  word.appendChild(wordCv);
- var g=cv.getContext('2d'),wg=wordCv.getContext('2d'),W,H,D,reduce=matchMedia('(prefers-reduced-motion:reduce)').matches,T0=null,sp=scrollY||0;
+ var g=cv.getContext('2d'),wg=wordCv.getContext('2d'),W,H,D,CW=0,CH=0,reduce=matchMedia('(prefers-reduced-motion:reduce)').matches,T0=null,sp=scrollY||0;
  var NB=12,COLS=[],LCOLS=[[],[],[],[]],T={n:0},X,Y,R2,SA,LV,CX,CY,WA,WB,INI,QK,IDX,fr=0,bs;
  var NID=NB*4*9,CNT=new Int32Array(NID+1),CUR=new Int32Array(NID+1);
  // value-noise lattice (cheap, tileable) used to warp the cloud
@@ -647,10 +660,13 @@ $('.card').forEach(function(c){
   // Particle alignment is measured from the live text bounds on every frame.
  }
  function size(){
-  D=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;
+  D=Math.min(2,devicePixelRatio||1);W=document.documentElement.clientWidth||innerWidth;H=innerHeight;
   cv.width=Math.round(W*D);cv.height=Math.round(H*D);g.setTransform(D,0,0,D,0,0);
-  var ww=Math.max(1,Math.round(word.offsetWidth)),wh=Math.max(1,Math.round(word.offsetHeight));
-  wordCv.width=Math.round(ww*D);wordCv.height=Math.round(wh*D);wg.setTransform(D,0,0,D,0,0);
+  // the word canvas is centred on the word but as large as the viewport (x1.1 wide, x2 tall), so the whole
+  // attached word, and everything flying into it, is drawn on ONE surface: no seam between two canvases
+  CW=Math.ceil(W*1.1);CH=Math.ceil(H*2);var Dw=Math.min(D,Math.sqrt(9e6/(CW*CH)));
+  wordCv.style.width=CW+'px';wordCv.style.height=CH+'px';wordCv.style.marginLeft=(-CW/2)+'px';wordCv.style.marginTop=(-CH/2)+'px';
+  wordCv.width=Math.round(CW*Dw);wordCv.height=Math.round(CH*Dw);wg.setTransform(Dw,0,0,Dw,0,0);
  }
  var lw=innerWidth;size();if(word)build();
  var rt;addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(function(){
@@ -671,7 +687,7 @@ $('.card').forEach(function(c){
   var tRect=range.getBoundingClientRect(),wordScale=tRect.width/(T.textW||tRect.width),cx=tRect.left+tRect.width/2,cy=tRect.top+tRect.height/2;
   var wordBox=word.getBoundingClientRect();
   wg.save();wg.setTransform(1,0,0,1,0,0);wg.clearRect(0,0,wordCv.width,wordCv.height);wg.restore();
-  var lw=word.offsetWidth,lh=word.offsetHeight,ls=wordBox.width/Math.max(1,lw);
+  var ls=wordBox.width/Math.max(1,word.offsetWidth),wcx=wordBox.left+wordBox.width/2,wcy=wordBox.top+wordBox.height/2;
   var ent=reduce?1:cl((ts-T0)/1800),
    e=ent*ent*(3-2*ent),m=1-e,ca=Math.cos(m*2.4),sa=Math.sin(m*2.4),Pq=reduce?0:cl(sp/(H*.9)),n=T.n,Sc=Math.min(W,H*1.15)*.5,
    j,S,s2,tx,ty,pj,ax,ay,u,v,wa,wb,wc,wd,u2,v2,tb,rj,b,lv;
@@ -700,12 +716,12 @@ $('.card').forEach(function(c){
     j=IDX[kk];
     // X/Y and R2 are the original system's exact animated particle
     // position and radius. Only the drawing surface changes.
-    var x2=X[j],y2=Y[j],r2=R2[j],lx=(x2-wordBox.left)/ls,ly=(y2-wordBox.top)/ls,rl=r2/ls,
+    var x2=X[j],y2=Y[j],r2=R2[j],lx=(x2-wcx)/ls+CW/2,ly=(y2-wcy)/ls+CH/2,rl=r2/ls,
      // fully attached letters only use the word canvas while they are completely inside it;
      // anything outside (e.g. particles flying in during the intro) is drawn on the full-screen canvas,
      // so the word canvas edges never cut particles off
-     inLocal=qi===0?(lx-rl>=2&&lx+rl<=lw-2&&ly-rl>=2&&ly+rl<=lh-2)
-      :(lx>-rl&&lx<lw+rl&&ly>-rl&&ly<lh+rl);
+     inLocal=qi===0?(lx-rl>=2&&lx+rl<=CW-2&&ly-rl>=2&&ly+rl<=CH-2)
+      :(lx>-rl&&lx<CW+rl&&ly>-rl&&ly<CH+rl);
     if(qi<QB&&inLocal){
      anyLocal=true;
      if(rl<1.3)wg.rect(lx-rl,ly-rl,rl*2,rl*2);
